@@ -1,0 +1,107 @@
+Nu-LB-NUC140 通用三模態按鍵模組
+
+資料夾內有 01_完整測試範例.c（原始附件）與 02_可直接貼上的按鍵模組.txt。
+範例 Key 1 單次加一、Key 2 連續加一、Key 3 放開才加一並顯示按住時間、Key 9 歸零。
+
+第一步：整塊貼入新題目的 main.c
+  1. main.c 保留 #include <stdint.h>、#include "Scankey.h"。
+  2. 把 02_可直接貼上的按鍵模組.txt 全部貼在 include 區下方、各題函式與 main() 之前。
+  3. 依主迴圈的時間修改最上方的三個巨集，模組其餘內容沿用。
+     使用同一個 main.c 可省去將新 .c/.h 檔加入 Keil 專案的步驟。
+
+  主迴圈名目週期       KEY_DEBOUNCE_TICKS  KEY_REPEAT_DELAY  KEY_REPEAT_RATE
+  10 ms（點陣圖）       2                   30                6
+  20 ms（七段/DVD）     2                   15                3
+  30 ms（雷達）         2                   10                2
+  DELAY 目標 300 ms，RATE 目標 60 ms。
+  拍數 = 目標毫秒數 / 每圈毫秒數；RATE 至少為 1，避免取餘數除以零。
+
+第二步：主迴圈骨架
+  移除原本題目額外的 ScanKey() 呼叫、lastKey 邊緣處理及 readKeyEvent()。
+  若有其他邏輯引用舊變數，改用下方對應的事件。
+
+int main(void)
+{
+    uint8_t kDown, kRep, kUp;
+
+    SYS_Init();
+    init_LCD();
+    clear_LCD();
+    OpenKeyPad();
+    /* 其他必要硬體初始化：七段、LED、蜂鳴器等 */
+
+    while (1) {
+        Key_Update();
+
+        kDown = Key_GetDown();
+        kRep  = Key_GetRepeat();
+        kUp   = Key_GetUp();
+
+        if (kDown != 0) {
+            /* 單次觸發 */
+        }
+        if (kRep != 0) {
+            /* 長按連發 */
+        }
+        if (kUp != 0) {
+            /* 放開觸發 */
+        }
+
+        /* 更新畫面、非阻塞計時器 */
+        CLK_SysTickDelay(20000);
+        /* 有七段且 refresh7Seg() 已提供 20ms 延遲時，用它替代此行。 */
+    }
+}
+
+第三步：選擇事件
+
+A. 單次觸發（雷達、點陣變換、數字輸入等）
+   if (kDown == 1) {
+       /* 啟動雷達或向左捲動，依題目 */
+   } else if (kDown == 2) {
+       /* 停止或重置 */
+   } else if (kDown == 3) {
+       /* 隨機換點或向右捲動 */
+   }
+
+B. 混合單次與連發（桌球、戰機閃避等）
+   KEY_REPEAT_DELAY=0、KEY_REPEAT_RATE=2 時，按下立即觸發，
+   後續每兩拍重複一次。20ms 迴圈即約 40ms 一次。
+
+   if (kDown == 5) {
+       reset_Match();              /* 功能鍵只觸發一次 */
+   }
+   if (kRep == 1) {
+       move_Left_Paddle_Up();       /* 長按連續移動 */
+   } else if (kRep == 7) {
+       move_Left_Paddle_Down();
+   }
+   上方兩個 move 函式為題目自己的動作函式名稱，依實際程式替換。
+
+C. 同一鍵短按加 1、長按達 0.5 秒歸零
+   if (kUp == 1) {
+       uint32_t holdMs = (uint32_t)Key_GetLastHoldTicks() * LOOP_MS;
+       if (holdMs >= 500) {
+           score = 0;
+       } else {
+           score++;
+       }
+   }
+   LOOP_MS 需與實際使用的迴圈節奏相符，score 為題目狀態變數。
+
+移植時的注意事項
+1. 每圈只呼叫一次 Key_Update()，它內部已呼叫 ScanKey() 並清除上一拍的事件。
+   如果同一圈再呼叫一次，上一拍的事件可能被覆蓋。
+2. 用事件計數代替長時間阻塞。20ms 迴圈蜂鳴器響 0.5 秒可設定 beepTicks=25，
+   每圈遞減並在歸零時關閉蜂鳴器。
+3. Down 與 Repeat 在首次穩定按下時會同時有值；同一動作應選一種事件，
+   避免重複執行。Up 為放開或穩定鍵值變更時回報前一顆鍵。
+4. 消抖依連續兩次相同掃描值確認，兩次取樣間隔為一圈；按鍵由實體觸發到確認
+   的時間取決於取樣相位。HoldTicks 以確認後的穩定狀態計算，時間為近似值。
+5. 輪詢或七段延遲是名目迴圈時間，LCD 傳輸和其它計算也會耗時。
+   若考題要求精準毫秒，需以 Timer 時基調度 Key_Update()。
+6. 原始範例的 holdTicks 是 uint16_t，極長時間按住可能溢位。
+   範例 LCD 的 sprintf 使用 17-byte buffer，計數或時間顯示字串過長可能超出容量。
+   這些是原範例的限制，貼用模組時另依題目需求確認。
+
+本資料保留使用者附件原始程式及完整模組，未修改其邏輯。

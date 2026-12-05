@@ -1,0 +1,101 @@
+LCD 斜向 2:1 碰壁反彈修改說明
+
+適用基底為 03_斜向45度循環.c，其中已有 offsetX、offsetY、dirX、dirY。
+以下是貼文中的三段修改。邊界數值為依圖案留白設定的範例，換圖後需重查。
+
+一、在 PREVIEW_TICKS 定義下方新增邊界與移動比例
+
+/* 依 BMP_MyName 四周留白設定最大可移動範圍（避免文字被切掉） */
+#define MIN_SHIFT_X  -5
+#define MAX_SHIFT_X   12
+#define MIN_SHIFT_Y  -15
+#define MAX_SHIFT_Y   15
+
+/* 斜向角度比例：水平每移動 2 格、垂直才移動 1 格 (2:1) */
+#define ANGLE_RATIO   2
+
+在全域狀態變數區新增：
+
+static int ratioTick = 0;    /* 用於計算 2:1 的垂直降速 */
+
+二、替換 drawFrame()，畫面邊界外補 0x00
+
+static void drawFrame(void)
+{
+    int page, x, srcX;
+    int bmpId  = (previewKey != 0) ? previewKey : 4;
+    int shiftX = (previewKey != 0) ? 0 : offsetX;
+    int shiftY = (previewKey != 0) ? 0 : offsetY;
+
+    int bitShift   = ((shiftY % 8) + 8) % 8;          /* 確保餘數恆為 0~7 */
+    int pageOffset = (shiftY - bitShift) / 8;
+    int upperPage, prevPage;
+    unsigned char upperByte, prevByte;
+
+    for (page = 0; page < LCD_PAGES; page++) {
+        upperPage = page - pageOffset;
+        prevPage  = upperPage - 1;
+
+        for (x = 0; x < LCD_WIDTH; x++) {
+            srcX = x - shiftX;
+
+            /* 超出左右邊界直接補空白 0x00，不再繞回另一側 */
+            if (srcX < 0 || srcX >= LCD_WIDTH) {
+                frame[page * LCD_WIDTH + x] = 0x00;
+                continue;
+            }
+
+            /* 超出上下 page 範圍同樣補 0x00 */
+            upperByte = (upperPage >= 0 && upperPage < LCD_PAGES)
+                        ? getBmpByte(bmpId, upperPage * LCD_WIDTH + srcX) : 0x00;
+
+            if (bitShift == 0) {
+                frame[page * LCD_WIDTH + x] = upperByte;
+            } else {
+                prevByte = (prevPage >= 0 && prevPage < LCD_PAGES)
+                           ? getBmpByte(bmpId, prevPage * LCD_WIDTH + srcX) : 0x00;
+                frame[page * LCD_WIDTH + x] =
+                    (unsigned char)((upperByte << bitShift) | (prevByte >> (8 - bitShift)));
+            }
+        }
+    }
+    draw_LCD(frame);
+}
+
+三、替換 main() 的移動區塊，接在預覽分支之後
+
+        } else if (dirX != 0 || dirY != 0) {
+            if (++moveTick >= speedTicks[speed]) {
+                moveTick = 0;
+
+                /* 1. 水平每次都移動 1 格，碰到左右邊界就反彈 */
+                offsetX += dirX;
+                if (offsetX <= MIN_SHIFT_X) {
+                    offsetX = MIN_SHIFT_X;
+                    dirX = 1;
+                } else if (offsetX >= MAX_SHIFT_X) {
+                    offsetX = MAX_SHIFT_X;
+                    dirX = -1;
+                }
+
+                /* 2. 垂直每 ANGLE_RATIO (2) 次才移動 1 格，碰到上下邊界就反彈 */
+                if (++ratioTick >= ANGLE_RATIO) {
+                    ratioTick = 0;
+                    offsetY += dirY;
+                    if (offsetY <= MIN_SHIFT_Y) {
+                        offsetY = MIN_SHIFT_Y;
+                        dirY = 1;
+                    } else if (offsetY >= MAX_SHIFT_Y) {
+                        offsetY = MAX_SHIFT_Y;
+                        dirY = -1;
+                    }
+                }
+
+                needRedraw = 1;
+            }
+        }
+
+比例變化
+  3:1：將 ANGLE_RATIO 改為 3。
+  1:2：讓垂直移動與上下邊界判斷每次都執行，把水平移動及左右邊界判斷
+       一起放進 ratioTick 滿 2 才執行的區塊。

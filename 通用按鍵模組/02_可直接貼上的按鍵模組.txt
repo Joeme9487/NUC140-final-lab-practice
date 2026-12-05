@@ -1,0 +1,81 @@
+/* ============================================================================
+ * 【通用按鍵模組】考試時整塊複製到你的程式上方即可使用
+ * ============================================================================ */
+#define KEY_DEBOUNCE_TICKS  2   /* 消抖門檻：連續 2 拍相同才確認 (2 * 20ms = 40ms) */
+#define KEY_REPEAT_DELAY    15  /* 長按連發前的延遲拍數 (15 * 20ms = 300ms；設 0 則無延遲直接連發) */
+#define KEY_REPEAT_RATE     3   /* 連發間隔拍數 (3 * 20ms = 60ms 觸發一次) */
+
+static uint8_t  keyDownEvt   = 0;
+static uint8_t  keyRepeatEvt = 0;
+static uint8_t  keyUpEvt     = 0;
+static uint16_t keyLastHold  = 0;
+
+/* 每一個主迴圈心跳 (10ms 或 20ms) 呼叫一次，統一更新所有按鍵事件 */
+static void Key_Update(void)
+{
+    static uint8_t  candidate = 0;
+    static uint8_t  stableKey = 0;
+    static uint8_t  samples   = 0;
+    static uint16_t holdTicks = 0;
+    uint8_t prevStable;
+    uint8_t raw;
+
+    /* 每拍開始先清空上一拍的單次事件 */
+    keyDownEvt   = 0;
+    keyRepeatEvt = 0;
+    keyUpEvt     = 0;
+
+    raw = (uint8_t)ScanKey();
+    if (raw > 9) raw = 0;
+
+    /* 1. 軟體消抖濾波 */
+    if (raw != candidate) {
+        candidate = raw;
+        samples = 1;
+    } else if (samples < KEY_DEBOUNCE_TICKS) {
+        samples++;
+    }
+
+    prevStable = stableKey;
+    if (samples >= KEY_DEBOUNCE_TICKS) {
+        stableKey = candidate;
+    }
+
+    /* 2. 放開瞬間偵測 (Release Edge) */
+    if (prevStable != 0 && stableKey != prevStable) {
+        keyUpEvt    = prevStable;
+        keyLastHold = holdTicks;   /* 保存這次總共按住了幾拍，供短按/長按判斷 */
+        holdTicks   = 0;
+    }
+
+    /* 3. 按下瞬間偵測 (Press Edge) 與長按連發 (Hold Repeat) */
+    if (stableKey != 0) {
+        if (stableKey != prevStable) {
+            /* 剛按下去的第一拍：同時觸發 Down 與首次 Repeat */
+            keyDownEvt   = stableKey;
+            keyRepeatEvt = stableKey;
+            holdTicks    = 1;
+        } else {
+            /* 持續按住中：只累計時間與判斷 Repeat，絕不觸發 Down */
+            holdTicks++;
+            if (holdTicks > KEY_REPEAT_DELAY) {
+                if (((holdTicks - 1 - KEY_REPEAT_DELAY) % KEY_REPEAT_RATE) == 0) {
+                    keyRepeatEvt = stableKey;
+                }
+            }
+        }
+    }
+}
+
+/* 查詢函式 1：按下去跑一次，按住不重複 */
+static uint8_t Key_GetDown(void)   { return keyDownEvt; }
+
+/* 查詢函式 2：按下去會重複執行 */
+static uint8_t Key_GetRepeat(void) { return keyRepeatEvt; }
+
+/* 查詢函式 3：放開那一瞬間才動 */
+static uint8_t Key_GetUp(void)     { return keyUpEvt; }
+
+/* 輔助查詢：取得剛剛放開那顆鍵總共按住了幾拍（搭配 Key_GetUp 使用） */
+static uint16_t Key_GetLastHoldTicks(void) { return keyLastHold; }
+/* ============================= 通用按鍵模組結束 ============================= */
